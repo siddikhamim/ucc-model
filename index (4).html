@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCQ Model Test Simulator</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{font-family:'Hind Siliguri',sans-serif;background:#f8fafc;color:#0f172a}button{cursor:pointer}</style></head>
+<body>
+<div id="app" class="max-w-4xl mx-auto px-4 py-5"></div>
+<div id="toast" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2"></div>
+<script>
+const $=s=>document.querySelector(s);
+const bn=n=>String(n).replace(/\d/g,d=>'০১২৩৪৫৬৭৮৯'[d]);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ld=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast('সেভ করা যায়নি (স্টোরেজ ভর্তি?)','e')}};
+const fmt=s=>{s=Math.max(0,s);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+function toast(t,k){const d=document.createElement('div');d.className=`text-white text-sm px-4 py-2 rounded-xl shadow-lg ${k=='e'?'bg-rose-600':k=='s'?'bg-emerald-600':'bg-slate-900'}`;d.textContent=t;$('#toast').appendChild(d);setTimeout(()=>d.remove(),3500)}
+
+let models=ld('mcq_models_v2',[]).filter(m=>!m.f),hist=ld('mcq_hist_v2',[]);
+let S={view:'home',tab:'m',hf:'ALL'},ex=null,timer=null;
+const sortM=()=>models.sort((a,b)=>a.title.localeCompare(b.title,'en',{numeric:true}));
+sortM();
+
+/* ---------- Import ---------- */
+function pack2model(p,id){
+  if(!p||!p.title||!Array.isArray(p.sections))throw new Error('ফরম্যাট ঠিক নেই (title/sections নেই)');
+  const qs=[];
+  for(const sec of p.sections)for(const r of sec.q){
+    const a='ABCD'.indexOf(String(r[5]).trim().toUpperCase());
+    if(r.length<6||a<0)throw new Error(`"${p.title}" → ${sec.name}: প্রশ্ন ${qs.length+1}-এ সমস্যা`);
+    qs.push({id:qs.length+1,s:sec.name,q:r[0],o:r.slice(1,5),a});
+  }
+  if(!qs.length)throw new Error('কোনো প্রশ্ন নেই');
+  const n=parseFloat(p.negative);
+  return{id,title:String(p.title).trim(),dur:parseInt(p.duration)||45,neg:isNaN(n)?0.25:n,qs};
+}
+async function imp(e){
+  let n=0;
+  for(const f of e.target.files){
+    try{
+      let d=JSON.parse(await f.text());if(!Array.isArray(d))d=[d];
+      for(const p of d){
+        const old=models.find(m=>m.title==String(p.title).trim());
+        const m=pack2model(p,old?old.id:'m'+Date.now()+'_'+n);
+        if(old)models[models.indexOf(old)]=m;else models.push(m);
+        n++;
+      }
+    }catch(err){toast(f.name+': '+err.message,'e')}
+  }
+  if(n){sortM();sv('mcq_models_v2',models.filter(m=>!m.f));toast(bn(n)+'টি মডেল যোগ হয়েছে','s')}
+  e.target.value='';render();
+}
+function delModel(id){
+  if(!confirm('এই মডেলটি মুছবেন? (হিস্ট্রি থেকে যাবে)'))return;
+  models=models.filter(m=>m.id!=id);sv('mcq_models_v2',models.filter(m=>!m.f));render();
+}
+
+/* ---------- Scoring ---------- */
+function score(qs,ans,neg){
+  const m={};let c=0,w=0,s=0;
+  qs.forEach(q=>{
+    const x=m[q.s]||(m[q.s]={n:q.s,t:0,c:0,w:0,s:0});x.t++;
+    const a=ans[q.id];
+    if(a==null){s++;x.s++}else if(a==q.a){c++;x.c++}else{w++;x.w++}
+  });
+  const subs=Object.values(m).map(x=>({...x,sc:+(x.c-x.w*neg).toFixed(2)}));
+  return{c,w,s,max:qs.length,score:+(c-w*neg).toFixed(2),acc:c+w?Math.round(c/(c+w)*100):0,subs};
+}
+
+/* ---------- Exam flow ---------- */
+function start(id){
+  const m=models.find(x=>x.id==id);if(!m)return;
+  ex={m,qs:m.qs,neg:m.neg,ans:{},left:m.dur*60,done:false,subj:0,rf:'ALL',rec:null};
+  clearInterval(timer);timer=setInterval(()=>{
+    ex.left--;const t=$('#tm');if(t)t.textContent=fmt(ex.left);
+    if(ex.left<=0)submit(true);
+  },1000);
+  S.view='exam';render();scrollTo(0,0);
+}
+function pick(id,i){
+  if(ex.done)return;
+  if(ex.ans[id]===i)delete ex.ans[id];else ex.ans[id]=i;
+  $('#qs').innerHTML=qsHtml();$('#cnt').textContent=`${bn(Object.keys(ex.ans).length)}/${bn(ex.qs.length)}`;
+}
+function submit(auto){
+  if(!auto&&!confirm(`${bn(ex.qs.length)}টির মধ্যে ${bn(Object.keys(ex.ans).length)}টির উত্তর দিয়েছেন। জমা দেবেন?`))return;
+  clearInterval(timer);ex.done=true;ex.subj=0;
+  const r=score(ex.qs,ex.ans,ex.neg);
+  const rec={id:'h'+Date.now(),mid:ex.m.id,title:ex.m.title,date:new Date().toLocaleString('bn-BD',{dateStyle:'medium',timeStyle:'short'}),used:ex.m.dur*60-Math.max(0,ex.left),auto:!!auto,neg:ex.neg,qs:ex.qs,ans:ex.ans,...r};
+  hist.unshift(rec);hist=hist.slice(0,50);sv('mcq_hist_v2',hist);
+  ex.rec=rec;render();scrollTo(0,0);
+}
+function viewRec(id){
+  const r=hist.find(h=>h.id==id);if(!r)return;
+  clearInterval(timer);
+  ex={m:models.find(m=>m.id==r.mid),qs:r.qs,neg:r.neg,ans:r.ans,left:0,done:true,subj:0,rf:'ALL',rec:r};
+  S.view='exam';render();scrollTo(0,0);
+}
+function delRec(id){hist=hist.filter(h=>h.id!=id);sv('mcq_hist_v2',hist);render()}
+function goHome(){
+  if(ex&&!ex.done&&Object.keys(ex.ans).length&&!confirm('চলমান পরীক্ষা বাতিল হবে। বের হবেন?'))return;
+  clearInterval(timer);ex=null;S.view='home';render();
+}
+
+/* ---------- Views ---------- */
+function render(){$('#app').innerHTML=S.view=='home'?homeHtml():examHtml()}
+
+function homeHtml(){
+  const tabBtn=(k,t)=>`<button onclick="S.tab='${k}';render()" class="px-4 py-2 rounded-xl text-sm font-semibold ${S.tab==k?'bg-slate-900 text-white':'bg-white border border-slate-200'}">${t}</button>`;
+  let body='';
+  if(S.tab=='m'){
+    body=models.length?`<div class="grid sm:grid-cols-2 gap-4">${models.map(m=>{
+      const h=hist.filter(x=>x.mid==m.id),best=h.length?Math.max(...h.map(x=>x.score)):null;
+      return`<div class="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col gap-3">
+        <div class="flex justify-between items-start"><h3 class="font-bold text-lg">${esc(m.title)}</h3>${m.f?'<span class="text-[10px] text-slate-400" title="মুছতে চাইলে model ফাইলটি ফোল্ডার থেকে সরান">📁 ফাইল</span>':`<button onclick="delModel('${m.id}')" class="text-slate-300 hover:text-rose-600" title="মুছুন">✕</button>`}</div>
+        <p class="text-xs text-slate-500">প্রশ্ন ${bn(m.qs.length)}টি • ${bn(m.dur)} মিনিট • নেগেটিভ −${m.neg}</p>
+        <p class="text-sm">দিয়েছেন: <b>${bn(h.length)}</b> বার${best!==null?` • সেরা: <b>${best.toFixed(2)}</b> / ${bn(m.qs.length)}`:''}</p>
+        <div class="flex gap-2 mt-auto"><button onclick="start('${m.id}')" class="flex-1 bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-2 text-sm font-semibold">পরীক্ষা শুরু</button>
+        <button onclick="S.tab='h';S.hf='${m.id}';render()" class="px-4 rounded-xl border border-slate-200 text-sm">হিস্ট্রি</button></div></div>`}).join('')}</div>`
+    :`<div class="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center text-sm text-slate-500">এখনো কোনো মডেল নেই। এই <b>index.html</b>-এর ফোল্ডারে <b>model-1.json</b>, <b>model-2.json</b> ... ফাইল রেখে পেজ রিফ্রেশ করুন।</div>`;
+  }else{
+    const ids=[...new Map(hist.map(h=>[h.mid,h.title]))];
+    const L=hist.filter(h=>S.hf=='ALL'||h.mid==S.hf);
+    body=`<select onchange="S.hf=this.value;render()" class="mb-4 border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"><option value="ALL">সব মডেল</option>${ids.map(([i,t])=>`<option value="${i}" ${S.hf==i?'selected':''}>${esc(t)}</option>`).join('')}</select>`+
+    (L.length?`<div class="space-y-3">${L.map(h=>`<div class="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div><div class="flex items-center gap-2"><b>${esc(h.title)}</b><span class="text-xs font-bold bg-slate-900 text-white rounded-md px-2 py-0.5">${h.score.toFixed(2)} / ${bn(h.max)}</span></div>
+      <p class="text-xs text-slate-500 mt-1">${esc(h.date)}</p>
+      <p class="text-xs mt-1"><span class="text-emerald-600 font-semibold">সঠিক ${bn(h.c)}</span> • <span class="text-rose-600 font-semibold">ভুল ${bn(h.w)}</span> • <span class="text-amber-600 font-semibold">স্কিপ ${bn(h.s)}</span></p></div>
+      <div class="flex gap-2"><button onclick="viewRec('${h.id}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-sm font-semibold">উত্তরপত্র দেখুন</button>
+      <button onclick="delRec('${h.id}')" class="px-2 text-slate-300 hover:text-rose-600">✕</button></div></div>`).join('')}</div>`
+    :'<div class="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">কোনো হিস্ট্রি নেই।</div>');
+  }
+  return`<header class="flex flex-wrap items-center justify-between gap-3 mb-5">
+    <div><h1 class="text-xl font-bold">MCQ Model Test</h1><p class="text-xs text-slate-500">মডেল বেছে নিন, পরীক্ষা দিন, হিস্ট্রি দেখুন</p></div>
+    <label class="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold cursor-pointer">＋ মডেল যোগ করুন<input type="file" accept=".json" multiple class="hidden" onchange="imp(event)"></label></header>
+    <div class="flex gap-2 mb-5">${tabBtn('m','মডেলসমূহ ('+bn(models.length)+')')}${tabBtn('h','হিস্ট্রি ('+bn(hist.length)+')')}</div>${body}`;
+}
+
+function qsHtml(){
+  const subs=[...new Set(ex.qs.map(q=>q.s))],sj=ex.subj?subs[ex.subj-1]:null;
+  const html=ex.qs.filter(q=>{
+    if(sj&&q.s!=sj)return false;
+    if(ex.done&&ex.rf!='ALL'){const a=ex.ans[q.id];return(a==null?'S':a==q.a?'C':'W')==ex.rf}
+    return true;
+  }).map(q=>{
+    const a=ex.ans[q.id];
+    const opts=q.o.map((t,i)=>{
+      let c;
+      if(!ex.done)c=a===i?'border-slate-900 bg-slate-900 text-white':'border-slate-200 bg-white hover:bg-slate-50';
+      else if(i==q.a)c=a==null?'border-amber-400 bg-amber-100 font-semibold':'border-emerald-500 bg-emerald-50 font-semibold';
+      else if(a===i)c='border-rose-400 bg-rose-50';
+      else c='border-slate-200 bg-white text-slate-400';
+      return`<button ${ex.done?'disabled':''} onclick="pick(${q.id},${i})" class="text-left p-3 rounded-xl border ${c} flex gap-2.5"><b>${'ABCD'[i]}.</b><span>${esc(t)}</span></button>`;
+    }).join('');
+    const badge=ex.done?(a==null?'<span class="text-amber-600">⚠ স্কিপ</span>':a==q.a?'<span class="text-emerald-600">✓ সঠিক</span>':`<span class="text-rose-600">✗ ভুল (−${ex.neg})</span>`):'';
+    return`<article class="bg-white border border-slate-200 rounded-2xl p-5"><div class="flex justify-between text-xs font-semibold text-slate-500 mb-2"><span>${esc(q.s)} • #${bn(q.id)}</span>${badge}</div><h3 class="font-semibold mb-3 leading-relaxed">${esc(q.q)}</h3><div class="grid sm:grid-cols-2 gap-2">${opts}</div></article>`;
+  }).join('');
+  return html||'<p class="text-center text-slate-500 py-10">কোনো প্রশ্ন নেই</p>';
+}
+
+function examHtml(){
+  const subs=[...new Set(ex.qs.map(q=>q.s))];
+  const pill=(on,fn,t)=>`<button onclick="${fn}" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${on?'bg-slate-900 text-white':'bg-white border border-slate-200'}">${t}</button>`;
+  const tabs=['সব প্রশ্ন',...subs].map((s,i)=>pill(ex.subj==i,`ex.subj=${i};render()`,esc(s))).join('');
+  const title=ex.done?ex.rec.title:ex.m.title;
+  const right=ex.done
+    ?(ex.m?`<button onclick="start('${ex.m.id}')" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-sm font-semibold">আবার দিন</button>`:'')
+    :`<span id="cnt" class="text-xs text-slate-600">${bn(Object.keys(ex.ans).length)}/${bn(ex.qs.length)}</span><span id="tm" class="font-mono font-bold text-sm bg-slate-100 rounded-lg px-2.5 py-1">${fmt(ex.left)}</span><button onclick="submit()" class="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-sm font-semibold">জমা দিন</button>`;
+  let res='',rev='';
+  if(ex.done){
+    const r=score(ex.qs,ex.ans,ex.neg),R=ex.rec;
+    const box=(l,v,c)=>`<div><div class="text-xs text-slate-500">${l}</div><div class="text-xl font-bold ${c}">${v}</div></div>`;
+    res=`<section class="bg-white border border-slate-200 rounded-2xl overflow-hidden mb-5">
+      <div class="bg-slate-900 text-white p-5 flex flex-wrap justify-between items-center gap-3"><div><h2 class="font-bold text-lg">${esc(R.title)}</h2><p class="text-xs text-slate-300">${esc(R.date)} • ${R.auto?'সময় শেষে স্বয়ংক্রিয় জমা':'ব্যয়িত সময়: '+bn(Math.floor(R.used/60))+' মি '+bn(R.used%60)+' সে'}</p></div>
+      <div class="text-right"><div class="text-xs text-slate-300">প্রাপ্ত নম্বর</div><div class="text-3xl font-bold">${r.score.toFixed(2)}<span class="text-sm font-normal"> / ${bn(r.max)}</span></div></div></div>
+      <div class="grid grid-cols-4 text-center p-4 border-b border-slate-100">${box('সঠিক',bn(r.c),'text-emerald-600')}${box('ভুল',bn(r.w),'text-rose-600')}${box('স্কিপ',bn(r.s),'text-amber-600')}${box('সঠিকতা',bn(r.acc)+'%','')}</div>
+      <div class="overflow-x-auto"><table class="w-full text-sm text-center"><thead class="bg-slate-50 text-slate-600"><tr><th class="p-2.5 text-left">বিষয়</th><th>মোট</th><th>সঠিক</th><th>ভুল</th><th>স্কিপ</th><th class="pr-3 text-right">নম্বর</th></tr></thead><tbody class="divide-y divide-slate-100">
+      ${r.subs.map(x=>`<tr><td class="p-2.5 text-left font-semibold">${esc(x.n)}</td><td>${bn(x.t)}</td><td class="text-emerald-600">${bn(x.c)}</td><td class="text-rose-600">${bn(x.w)}</td><td class="text-amber-600">${bn(x.s)}</td><td class="pr-3 text-right font-bold">${x.sc.toFixed(2)} / ${bn(x.t)}</td></tr>`).join('')}</tbody></table></div></section>`;
+    rev=`<div class="flex flex-wrap gap-1.5 mb-4">${[['ALL','সব'],['C','সঠিক'],['W','ভুল'],['S','স্কিপ']].map(([k,t])=>pill(ex.rf==k,`ex.rf='${k}';render()`,t)).join('')}</div>`;
+  }
+  return`<header class="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-slate-200 -mx-4 px-4 py-3 mb-4 flex items-center justify-between gap-2">
+    <button onclick="goHome()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-sm font-medium shrink-0">← হোম</button>
+    <b class="truncate">${esc(title)}</b><div class="flex items-center gap-2 shrink-0">${right}</div></header>
+    ${res}<div class="flex flex-wrap gap-1.5 mb-4">${tabs}</div>${rev}<section id="qs" class="space-y-4">${qsHtml()}</section>`;
+}
+/* ---------- Auto-load model-N.json (or model-N.js) from same folder ---------- */
+const MAXN=30;window.MODELS=window.MODELS||[];
+(async function(){
+  const load=async i=>{
+    try{const r=await fetch('model-'+i+'.json',{cache:'no-cache'});if(r.ok)return await r.json()}catch(e){}
+    return new Promise(res=>{const sc=document.createElement('script');sc.src='model-'+i+'.js';sc.onload=sc.onerror=()=>{sc.remove();res(null)};document.head.appendChild(sc)});
+  };
+  const got=await Promise.all(Array.from({length:MAXN},(_,k)=>load(k+1)));
+  const packs=got.filter(Boolean).flat().concat(window.MODELS);
+  packs.forEach(p=>{try{
+    const t=String(p.title).trim();
+    models=models.filter(m=>m.title!=t);
+    const m=pack2model(p,'f_'+t);m.f=1;models.push(m);
+  }catch(e){toast(e.message,'e')}});
+  sortM();render();
+})();
+render();
+</script></body></html>
