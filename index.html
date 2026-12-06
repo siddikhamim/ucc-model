@@ -67,6 +67,10 @@ function score(qs,ans,neg){
   return{c,w,s,max:qs.length,score:+(c-w*neg).toFixed(2),acc:c+w?Math.round(c/(c+w)*100):0,subs};
 }
 
+function live(h){
+  const m=models.find(x=>x.id==h.mid),qs=m?m.qs:h.qs,neg=m?m.neg:h.neg;
+  return{qs,neg,...score(qs,h.ans,neg)};
+}
 /* ---------- Exam flow ---------- */
 function start(id){
   const m=models.find(x=>x.id==id);if(!m)return;
@@ -93,7 +97,8 @@ function submit(auto){
 function viewRec(id){
   const r=hist.find(h=>h.id==id);if(!r)return;
   clearInterval(timer);
-  ex={m:models.find(m=>m.id==r.mid),qs:r.qs,neg:r.neg,ans:r.ans,left:0,done:true,subj:0,rf:'ALL',rec:r};
+  const lm=models.find(m=>m.id==r.mid);
+  ex={m:lm,qs:lm?lm.qs:r.qs,neg:lm?lm.neg:r.neg,ans:r.ans,left:0,done:true,subj:0,rf:'ALL',rec:r};
   S.view='exam';render();scrollTo(0,0);
 }
 function delRec(id){hist=hist.filter(h=>h.id!=id);sv('mcq_hist_v2',hist);render()}
@@ -110,7 +115,7 @@ function homeHtml(){
   let body='';
   if(S.tab=='m'){
     body=models.length?`<div class="grid sm:grid-cols-2 gap-4">${models.map(m=>{
-      const h=hist.filter(x=>x.mid==m.id),best=h.length?Math.max(...h.map(x=>x.score)):null;
+      const h=hist.filter(x=>x.mid==m.id),best=h.length?Math.max(...h.map(x=>live(x).score)):null;
       return`<div class="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col gap-3">
         <div class="flex justify-between items-start"><h3 class="font-bold text-lg">${esc(m.title)}</h3>${m.f?'<span class="text-[10px] text-slate-400" title="মুছতে চাইলে model ফাইলটি ফোল্ডার থেকে সরান">📁 ফাইল</span>':`<button onclick="delModel('${m.id}')" class="text-slate-300 hover:text-rose-600" title="মুছুন">✕</button>`}</div>
         <p class="text-xs text-slate-500">প্রশ্ন ${bn(m.qs.length)}টি • ${bn(m.dur)} মিনিট • নেগেটিভ −${m.neg}</p>
@@ -123,9 +128,9 @@ function homeHtml(){
     const L=hist.filter(h=>S.hf=='ALL'||h.mid==S.hf);
     body=`<select onchange="S.hf=this.value;render()" class="mb-4 border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"><option value="ALL">সব মডেল</option>${ids.map(([i,t])=>`<option value="${i}" ${S.hf==i?'selected':''}>${esc(t)}</option>`).join('')}</select>`+
     (L.length?`<div class="space-y-3">${L.map(h=>`<div class="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-      <div><div class="flex items-center gap-2"><b>${esc(h.title)}</b><span class="text-xs font-bold bg-slate-900 text-white rounded-md px-2 py-0.5">${h.score.toFixed(2)} / ${bn(h.max)}</span></div>
+      <div><div class="flex items-center gap-2"><b>${esc(h.title)}</b><span class="text-xs font-bold bg-slate-900 text-white rounded-md px-2 py-0.5">${live(h).score.toFixed(2)} / ${bn(live(h).max)}</span></div>
       <p class="text-xs text-slate-500 mt-1">${esc(h.date)}</p>
-      <p class="text-xs mt-1"><span class="text-emerald-600 font-semibold">সঠিক ${bn(h.c)}</span> • <span class="text-rose-600 font-semibold">ভুল ${bn(h.w)}</span> • <span class="text-amber-600 font-semibold">স্কিপ ${bn(h.s)}</span></p></div>
+      <p class="text-xs mt-1"><span class="text-emerald-600 font-semibold">সঠিক ${bn(live(h).c)}</span> • <span class="text-rose-600 font-semibold">ভুল ${bn(live(h).w)}</span> • <span class="text-amber-600 font-semibold">স্কিপ ${bn(live(h).s)}</span></p></div>
       <div class="flex gap-2"><button onclick="viewRec('${h.id}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-sm font-semibold">উত্তরপত্র দেখুন</button>
       <button onclick="delRec('${h.id}')" class="px-2 text-slate-300 hover:text-rose-600">✕</button></div></div>`).join('')}</div>`
     :'<div class="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">কোনো হিস্ট্রি নেই।</div>');
